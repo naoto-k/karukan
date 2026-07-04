@@ -10,6 +10,7 @@ mod chunks;
 mod conversion;
 mod cursor;
 mod emoji;
+mod fn_key_transform;
 mod katakana;
 mod learning;
 mod live_conversion;

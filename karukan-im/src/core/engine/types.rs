@@ -140,6 +140,19 @@ pub(in crate::core) struct Converters {
     pub rewriters: RewriterChain,
 }
 
+/// One-shot transform of the composing text, set by F6/F7/F8
+/// (macOS-standard 再変換 keys). Applies to display and commit only;
+/// cleared by any edit, conversion start, commit, or cancel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KanaTransform {
+    /// F6 — show the reading as hiragana
+    Hiragana,
+    /// F7 — full-width katakana
+    Katakana,
+    /// F8 — half-width katakana
+    HalfKatakana,
+}
+
 /// Input mode for the IME engine
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputMode {

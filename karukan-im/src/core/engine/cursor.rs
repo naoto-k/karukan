@@ -5,6 +5,9 @@ use super::*;
 impl InputMethodEngine {
     /// Common helper for cursor movement: flush romaji, clear live conversion, set new position
     fn move_caret(&mut self, new_pos: usize) -> EngineResult {
+        // Caret movement clears the one-shot F6/F7/F8 transform (its display
+        // pins the caret to the end, so navigation resumes hiragana editing).
+        self.composing_transform = None;
         if !self.converters.romaji.buffer().is_empty() {
             self.flush_romaji_to_composed();
             self.converters.romaji.reset();
@@ -21,6 +24,8 @@ impl InputMethodEngine {
 
     /// Handle backspace in composing mode
     pub(super) fn backspace_composing(&mut self) -> EngineResult {
+        // Editing clears the one-shot F6/F7/F8 transform.
+        self.composing_transform = None;
         // If romaji buffer is not empty, backspace from buffer (not from composed text)
         if !self.converters.romaji.buffer().is_empty() {
             self.converters.romaji.backspace();
@@ -64,6 +69,8 @@ impl InputMethodEngine {
 
     /// Handle delete key in hiragana mode
     pub(super) fn delete_composing(&mut self) -> EngineResult {
+        // Editing clears the one-shot F6/F7/F8 transform.
+        self.composing_transform = None;
         // If romaji buffer is not empty, don't delete from composed (buffer is at cursor)
         if !self.converters.romaji.buffer().is_empty() {
             return EngineResult::consumed();

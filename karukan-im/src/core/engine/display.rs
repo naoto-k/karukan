@@ -21,19 +21,22 @@ impl InputMethodEngine {
             .collect();
         let buffer = self.converters.romaji.buffer();
 
-        let katakana = self.input_mode == InputMode::Katakana;
-        let display_before = if katakana {
-            karukan_engine::hiragana_to_katakana(&before)
-        } else {
-            before
-        };
-        let display_after = if katakana {
-            karukan_engine::hiragana_to_katakana(&after)
-        } else {
-            after
+        // F6/F7/F8 one-shot transform wins over the katakana-mode display.
+        let apply = |text: String| -> String {
+            match self.composing_transform {
+                Some(KanaTransform::Hiragana) => karukan_engine::katakana_to_hiragana(&text),
+                Some(KanaTransform::Katakana) => karukan_engine::hiragana_to_katakana(&text),
+                Some(KanaTransform::HalfKatakana) => {
+                    karukan_engine::hiragana_to_half_katakana(&text)
+                }
+                None if self.input_mode == InputMode::Katakana => {
+                    karukan_engine::hiragana_to_katakana(&text)
+                }
+                None => text,
+            }
         };
 
-        format!("{}{}{}", display_before, buffer, display_after)
+        format!("{}{}{}", apply(before), buffer, apply(after))
     }
 
     /// Get the caret position in the display text (in characters)
@@ -45,7 +48,14 @@ impl InputMethodEngine {
     /// If live conversion text is present, shows live_text + romaji_buffer with caret at end.
     /// Otherwise shows the input buffer display with cursor-based caret.
     pub(super) fn build_composing_preedit(&self) -> Preedit {
-        let (display, caret) = if !self.live.text.is_empty() {
+        let (display, caret) = if self.composing_transform.is_some() {
+            // Transformed display can change char counts (e.g. が → ｶﾞ), so
+            // the caret is pinned to the end; the transform is applied to
+            // the whole composition anyway.
+            let display = self.build_input_display();
+            let caret = display.chars().count();
+            (display, caret)
+        } else if !self.live.text.is_empty() {
             let buffer = self.converters.romaji.buffer();
             let display = format!("{}{}", self.live.text, buffer);
             let caret = display.chars().count();

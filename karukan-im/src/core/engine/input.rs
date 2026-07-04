@@ -283,6 +283,10 @@ impl InputMethodEngine {
             // different conversion path — PredictAndConvert — in the same spirit).
             Keysym::TAB => self.start_conversion(true),
             Keysym::SPACE | Keysym::DOWN => self.start_conversion(false),
+            // macOS-standard one-shot reading transforms.
+            Keysym::F6 => self.apply_composing_transform(KanaTransform::Hiragana),
+            Keysym::F7 => self.apply_composing_transform(KanaTransform::Katakana),
+            Keysym::F8 => self.apply_composing_transform(KanaTransform::HalfKatakana),
             Keysym::LEFT => self.move_caret_left(),
             Keysym::RIGHT => self.move_caret_right(),
             Keysym::HOME => self.move_caret_home(),
@@ -355,6 +359,8 @@ impl InputMethodEngine {
     /// Input a character during composing.
     /// In alphabet mode, inserts directly; otherwise goes through romaji conversion.
     pub(super) fn input_char(&mut self, ch: char) -> EngineResult {
+        // Editing clears the one-shot F6/F7/F8 transform.
+        self.composing_transform = None;
         if matches!(self.input_mode, InputMode::Alphabet | InputMode::Emoji) {
             self.input_buf.insert(&ch.to_string());
             return self.refresh_input_state();
@@ -404,6 +410,13 @@ impl InputMethodEngine {
             // `:xyz`) so the user still sees what they typed.
             self.first_emoji_candidate(&reading)
                 .unwrap_or_else(|| reading.clone())
+        } else if let Some(transform) = self.composing_transform {
+            // F6/F7/F8 one-shot transform: commit exactly what is displayed
+            match transform {
+                KanaTransform::Hiragana => karukan_engine::katakana_to_hiragana(&reading),
+                KanaTransform::Katakana => karukan_engine::hiragana_to_katakana(&reading),
+                KanaTransform::HalfKatakana => karukan_engine::hiragana_to_half_katakana(&reading),
+            }
         } else if self.input_mode == InputMode::Katakana {
             // Katakana mode always commits katakana, ignoring live conversion
             karukan_engine::hiragana_to_katakana(&reading)
@@ -417,6 +430,7 @@ impl InputMethodEngine {
         if text.is_empty() {
             self.state = InputState::Empty;
             self.input_buf.clear();
+            self.composing_transform = None;
             self.live.text.clear();
             self.chunks.clear();
             return EngineResult::consumed()
@@ -434,6 +448,7 @@ impl InputMethodEngine {
 
         self.converters.romaji.reset();
         self.input_buf.clear();
+        self.composing_transform = None;
         self.live.text.clear();
         self.chunks.clear();
         self.state = InputState::Empty;
@@ -454,6 +469,17 @@ impl InputMethodEngine {
     /// In live conversion mode: first Escape clears live conversion and shows hiragana,
     /// second Escape cancels input entirely.
     pub(super) fn cancel_composing(&mut self) -> EngineResult {
+        // F6/F7/F8 transform active: first Escape reverts to the hiragana
+        // reading (still composing), like the live-conversion Escape below.
+        if self.composing_transform.is_some() {
+            self.composing_transform = None;
+            let preedit = self.set_composing_state();
+            return EngineResult::consumed()
+                .with_action(EngineAction::UpdatePreedit(preedit))
+                .with_action(EngineAction::HideCandidates)
+                .with_action(EngineAction::UpdateAuxText(self.format_aux_composing()));
+        }
+
         // If live conversion is active, first Escape returns to hiragana display
         if !self.live.text.is_empty() {
             self.live.text.clear();

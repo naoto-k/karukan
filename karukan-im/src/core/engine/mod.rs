@@ -141,6 +141,9 @@ pub struct InputMethodEngine {
     pre_emoji_mode: Option<InputMode>,
     /// Composed input buffer (hiragana text, cursor position)
     input_buf: InputBuffer,
+    /// One-shot F6/F7/F8 transform of the current composition
+    /// (macOS-standard 再変換 keys). None = no transform.
+    composing_transform: Option<KanaTransform>,
     /// Live conversion state
     live: LiveConversion,
     /// Internal chunking of the composing buffer used by
@@ -172,6 +175,7 @@ impl InputMethodEngine {
             input_mode: InputMode::Hiragana,
             pre_emoji_mode: None,
             input_buf: InputBuffer::new(),
+            composing_transform: None,
             live: LiveConversion::default(),
             chunks: Vec::new(),
             dicts: Dictionaries::default(),
@@ -245,6 +249,7 @@ impl InputMethodEngine {
         self.input_mode = InputMode::Hiragana;
         self.pre_emoji_mode = None;
         self.input_buf.clear();
+        self.composing_transform = None;
         self.live.text.clear();
         self.chunks.clear();
         self.metrics = ConversionMetrics::default();

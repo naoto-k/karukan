@@ -181,6 +181,9 @@ impl InputMethodEngine {
     /// `skip_learning` is set by the Tab path to omit learning-cache
     /// candidates (Space/Down keep the default learning-included behavior).
     pub(super) fn start_conversion(&mut self, skip_learning: bool) -> EngineResult {
+        // Space converts from the reading; the one-shot F6/F7/F8 transform
+        // does not carry into the candidate list (macOS-standard behavior).
+        self.composing_transform = None;
         // Flush any remaining romaji into composed_hiragana
         self.flush_romaji_to_composed();
 
@@ -583,6 +586,11 @@ impl InputMethodEngine {
             Keysym::PAGE_DOWN => self.next_candidate_page(),
             Keysym::PAGE_UP => self.prev_candidate_page(),
             Keysym::BACKSPACE => self.backspace_conversion(),
+            // macOS-standard: F6/F7/F8 drop the candidate list and show the
+            // transformed reading as a one-shot composing transform.
+            Keysym::F6 => self.transform_from_conversion(KanaTransform::Hiragana),
+            Keysym::F7 => self.transform_from_conversion(KanaTransform::Katakana),
+            Keysym::F8 => self.transform_from_conversion(KanaTransform::HalfKatakana),
             _ => {
                 // Ctrl+N / Ctrl+P: emacs-style candidate navigation
                 if key.modifiers.control_key && !key.modifiers.alt_key {
@@ -688,6 +696,16 @@ impl InputMethodEngine {
     }
 
     /// Cancel conversion and return to hiragana
+    /// F6/F7/F8 during conversion: cancel back to the composing reading,
+    /// then apply the one-shot transform to it.
+    fn transform_from_conversion(&mut self, transform: KanaTransform) -> EngineResult {
+        let result = self.cancel_conversion();
+        if !matches!(self.state, InputState::Composing { .. }) {
+            return result;
+        }
+        self.apply_composing_transform(transform)
+    }
+
     pub(super) fn cancel_conversion(&mut self) -> EngineResult {
         if !matches!(self.state, InputState::Conversion { .. }) {
             return EngineResult::not_consumed();

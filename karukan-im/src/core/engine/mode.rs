@@ -33,6 +33,30 @@ impl InputMethodEngine {
             .with_action(EngineAction::UpdateAuxText(aux))
     }
 
+    /// Apply a one-shot F6/F7/F8 transform to the current composition
+    /// (macOS-standard 再変換). The transform affects display and commit
+    /// only; any subsequent edit clears it, so the next input is normal
+    /// hiragana again.
+    pub(super) fn apply_composing_transform(&mut self, transform: KanaTransform) -> EngineResult {
+        // Resolve any pending romaji tail first (e.g. trailing "n" → ん).
+        self.flush_romaji_to_composed();
+        if self.input_buf.text.is_empty() {
+            return EngineResult::consumed();
+        }
+
+        self.composing_transform = Some(transform);
+        self.input_buf.cursor_pos = self.input_buf.text.chars().count();
+        // The transform overrides live conversion on display and commit.
+        self.live.text.clear();
+        self.chunks.clear();
+
+        let preedit = self.set_composing_state();
+        EngineResult::consumed()
+            .with_action(EngineAction::UpdatePreedit(preedit))
+            .with_action(EngineAction::HideCandidates)
+            .with_action(EngineAction::UpdateAuxText(self.format_aux_composing()))
+    }
+
     /// Toggle live conversion mode via Ctrl+Shift+L.
     ///
     /// When toggled ON during Composing, immediately convert the current
