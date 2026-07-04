@@ -101,6 +101,51 @@ final class KeyCodeMapTests: XCTestCase {
     }
 }
 
+final class RightCommandTapDetectorTests: XCTestCase {
+    private let rightCmd = RightCommandTapDetector.rightCommandKeyCode
+    private let otherModifier: UInt16 = 56  // kVK_Shift
+
+    func testLoneTapFiresOnRelease() {
+        var detector = RightCommandTapDetector()
+        XCTAssertFalse(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true))
+        XCTAssertTrue(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+
+    func testKeyComboDoesNotFire() {
+        // ⌘C: the C keyDown between press and release cancels the tap.
+        var detector = RightCommandTapDetector()
+        _ = detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true)
+        detector.cancel()
+        XCTAssertFalse(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+
+    func testOtherModifierCancels() {
+        var detector = RightCommandTapDetector()
+        _ = detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true)
+        _ = detector.handleFlagsChanged(keyCode: otherModifier, isCommandDown: true)
+        XCTAssertFalse(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+
+    func testReleaseWithoutPressDoesNotFire() {
+        var detector = RightCommandTapDetector()
+        XCTAssertFalse(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+
+    func testConsecutiveTapsBothFire() {
+        var detector = RightCommandTapDetector()
+        _ = detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true)
+        XCTAssertTrue(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+        _ = detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true)
+        XCTAssertTrue(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+
+    func testTapDoesNotFireTwiceOnRepeatedRelease() {
+        var detector = RightCommandTapDetector()
+        _ = detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: true)
+        XCTAssertTrue(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+        XCTAssertFalse(detector.handleFlagsChanged(keyCode: rightCmd, isCommandDown: false))
+    }
+}
 
 final class Utf16ConversionTests: XCTestCase {
     func testAsciiOffsets() {

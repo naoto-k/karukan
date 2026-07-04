@@ -15,18 +15,42 @@ class KarukanInputController: IMKInputController {
     /// engine actions). Used to decide when to refresh surrounding text.
     private var hasPreedit = false
 
+    /// Right-⌘ lone tap → hiragana mode, for US layouts without a JIS かな
+    /// key (issue #33). Fed from flagsChanged events below.
+    private var rightCommandTap = RightCommandTapDetector()
+
     // MARK: - Event handling
 
     override func recognizedEvents(_ sender: Any!) -> Int {
-        Int(NSEvent.EventTypeMask.keyDown.rawValue)
+        Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
-        guard event.type == .keyDown else { return false }
         guard let client = sender as? (any IMKTextInput) else { return false }
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        // Right-⌘ lone tap acts as the JIS かな key (Linux Right Super
+        // equivalent). Modifier transitions are never swallowed.
+        if event.type == .flagsChanged {
+            if rightCommandTap.handleFlagsChanged(
+                keyCode: event.keyCode, isCommandDown: flags.contains(.command))
+            {
+                let key = EngineKeyEvent(
+                    keysym: KeyCodeMap.superRKeysym, modifiers: KeyModifiers())
+                if let result = engineClient.processKeySync(key) {
+                    apply(actions: result.actions, client: client)
+                }
+            }
+            return false
+        }
+
+        guard event.type == .keyDown else { return false }
+        // Any real key press between right-⌘ down and up makes it a combo
+        // (e.g. ⌘C), not a tap.
+        rightCommandTap.cancel()
+
         // Never swallow Command shortcuts.
         if flags.contains(.command) { return false }
 

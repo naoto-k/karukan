@@ -105,3 +105,36 @@ enum KeyCodeMap {
         )
     }
 }
+
+/// Detects a lone right-Command tap: press followed by release with no
+/// other key event in between. US layouts have no JIS かな key, so this is
+/// their way back to hiragana mode (the Linux Right Super equivalent);
+/// combos like ⌘C must not trigger it.
+struct RightCommandTapDetector {
+    /// macOS virtual key code for the right Command key (kVK_RightCommand).
+    static let rightCommandKeyCode: UInt16 = 54
+
+    private var pending = false
+
+    /// Feed a flagsChanged event. Returns true when a lone tap completed
+    /// (right ⌘ released with nothing else pressed since it went down).
+    mutating func handleFlagsChanged(keyCode: UInt16, isCommandDown: Bool) -> Bool {
+        guard keyCode == Self.rightCommandKeyCode else {
+            // Some other modifier changed while (possibly) holding right ⌘.
+            pending = false
+            return false
+        }
+        if isCommandDown {
+            pending = true
+            return false
+        }
+        defer { pending = false }
+        return pending
+    }
+
+    /// Any non-modifier key event between press and release makes this a
+    /// combo, not a tap.
+    mutating func cancel() {
+        pending = false
+    }
+}
