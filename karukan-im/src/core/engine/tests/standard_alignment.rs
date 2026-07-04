@@ -175,6 +175,49 @@ fn test_typing_after_f10_resumes_hiragana() {
 }
 
 #[test]
+fn test_shift_space_passes_through_for_halfwidth_space() {
+    let mut engine = InputMethodEngine::new();
+
+    // Shift+Space in Empty state: not consumed, so the OS delivers a
+    // normal half-width space (macOS-standard behavior).
+    let key = KeyEvent::new(Keysym::SPACE, KeyModifiers::new().with_shift(true), true);
+    let result = engine.process_key(&key);
+    assert!(!result.consumed);
+    assert!(
+        !result
+            .actions
+            .iter()
+            .any(|a| matches!(a, EngineAction::Commit(_))),
+        "Shift+Space must not commit a full-width space"
+    );
+
+    // Plain Space still commits a full-width space in hiragana mode.
+    let result = engine.process_key(&press_key(Keysym::SPACE));
+    assert_eq!(committed_text(&result).as_deref(), Some("\u{3000}"));
+}
+
+#[test]
+fn test_super_r_returns_to_hiragana_mid_composition() {
+    let mut engine = InputMethodEngine::new();
+
+    // Shift+A mid-typing puts us in alphabet mode with "Ab" composed.
+    engine.process_key(&press_shift('A'));
+    engine.process_key(&press('b'));
+    assert!(engine.input_mode == InputMode::Alphabet);
+    assert_eq!(engine.preedit().unwrap().text(), "Ab");
+
+    // Right ⌘ (Super_R) mid-composition: back to hiragana, keeping the
+    // composed text; subsequent typing is romaji→kana again.
+    let result = engine.process_key(&press_key(Keysym::SUPER_R));
+    assert!(result.consumed);
+    assert!(engine.input_mode == InputMode::Hiragana);
+    assert_eq!(engine.preedit().unwrap().text(), "Ab");
+
+    type_str(&mut engine, "ka");
+    assert_eq!(engine.preedit().unwrap().text(), "Abか");
+}
+
+#[test]
 fn test_alphabet_mode_persists_with_config() {
     let mut engine = InputMethodEngine::new();
     engine.config.shift_alphabet_persist = true;

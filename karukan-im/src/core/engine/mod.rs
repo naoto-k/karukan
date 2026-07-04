@@ -150,6 +150,11 @@ pub struct InputMethodEngine {
     /// away from the end) breaks the correspondence; F9/F10 then fall back
     /// to reverse transliteration of the reading.
     raw_keys: Option<String>,
+    /// Number of reading chars being converted in Conversion state
+    /// (Shift+←/→ resizes it; the rest of the reading stays as raw kana
+    /// appended to the preedit and the commit). Only meaningful while in
+    /// Conversion state; reset by `start_conversion`.
+    conversion_head_len: usize,
     /// Live conversion state
     live: LiveConversion,
     /// Internal chunking of the composing buffer used by
@@ -183,6 +188,7 @@ impl InputMethodEngine {
             input_buf: InputBuffer::new(),
             composing_transform: None,
             raw_keys: None,
+            conversion_head_len: 0,
             live: LiveConversion::default(),
             chunks: Vec::new(),
             dicts: Dictionaries::default(),

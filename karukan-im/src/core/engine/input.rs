@@ -146,7 +146,9 @@ impl InputMethodEngine {
         // The full-width space gesture from Empty in any mode is
         // `Ctrl+Space` (above), which seeds a Composing session.
         if key.keysym == Keysym::SPACE && !key.modifiers.control_key && !key.modifiers.alt_key {
-            return if self.input_mode == InputMode::Hiragana {
+            // Shift+Space always passes through so the OS delivers a
+            // half-width space (macOS-standard behavior).
+            return if self.input_mode == InputMode::Hiragana && !key.modifiers.shift_key {
                 EngineResult::consumed().with_action(EngineAction::Commit("\u{3000}".to_string()))
             } else {
                 EngineResult::not_consumed()

@@ -17,6 +17,7 @@ mod live_conversion;
 mod mode_toggle;
 mod passthrough;
 mod rewriter;
+mod segment_resize;
 mod standard_alignment;
 mod strategy;
 mod surrounding;

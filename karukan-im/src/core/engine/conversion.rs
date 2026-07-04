@@ -201,6 +201,10 @@ impl InputMethodEngine {
             return EngineResult::consumed();
         }
 
+        // A fresh conversion always targets the whole reading; Shift+←/→
+        // resizes this afterwards.
+        self.conversion_head_len = reading.chars().count();
+
         // Get candidates from kanji converter (use full num_candidates for explicit conversion)
         let mut candidates =
             self.build_conversion_candidates(&reading, self.config.num_candidates, skip_learning);
@@ -228,17 +232,22 @@ impl InputMethodEngine {
             return EngineResult::consumed().with_action(EngineAction::UpdatePreedit(preedit));
         }
 
-        // Map AnnotatedCandidate → public Candidate. The two annotation
-        // slots are kept disjoint so descriptions never duplicate between the
-        // aux text and the candidate's right-side comment:
-        //   - `source_label` ← source.label() only (e.g. `🤖 AI`, `📚 辞書`)
-        //   - `description`  ← the per-candidate description only
-        //                      (e.g. `三点リーダ`, `[全]英大文字`)
-        let candidate_list = CandidateList::new(
+        let candidate_list = Self::to_candidate_list(&reading, candidates);
+        self.enter_conversion_state(&reading, candidate_list)
+    }
+
+    /// Map AnnotatedCandidate → public Candidate. The two annotation
+    /// slots are kept disjoint so descriptions never duplicate between the
+    /// aux text and the candidate's right-side comment:
+    ///   - `source_label` ← source.label() only (e.g. `🤖 AI`, `📚 辞書`)
+    ///   - `description` ← the per-candidate description only
+    ///     (e.g. `三点リーダ`, `[全]英大文字`)
+    fn to_candidate_list(reading: &str, candidates: Vec<AnnotatedCandidate>) -> CandidateList {
+        CandidateList::new(
             candidates
                 .into_iter()
                 .map(|ac| {
-                    let cand_reading = ac.reading.unwrap_or_else(|| reading.clone());
+                    let cand_reading = ac.reading.unwrap_or_else(|| reading.to_string());
                     let label = ac.source.label();
                     Candidate {
                         text: ac.text,
@@ -248,8 +257,42 @@ impl InputMethodEngine {
                     }
                 })
                 .collect(),
-        );
-        self.enter_conversion_state(&reading, candidate_list)
+        )
+    }
+
+    /// The part of the reading beyond the converted head (raw kana shown
+    /// after the highlighted segment and appended verbatim on commit).
+    fn conversion_tail(&self) -> String {
+        self.input_buf
+            .text
+            .chars()
+            .skip(self.conversion_head_len)
+            .collect()
+    }
+
+    /// Shift+←/→ in Conversion state: shrink or grow the converted head by
+    /// one reading char and rebuild the candidates for the new head. The
+    /// tail stays as raw kana (single-boundary conversion-range resize).
+    fn resize_conversion(&mut self, grow: bool) -> EngineResult {
+        if !matches!(self.state, InputState::Conversion { .. }) {
+            return EngineResult::not_consumed();
+        }
+        let total = self.input_buf.text.chars().count();
+        let current = self.conversion_head_len;
+        let new_len = if grow {
+            (current + 1).min(total)
+        } else {
+            current.saturating_sub(1).max(1)
+        };
+        if new_len == current {
+            return EngineResult::consumed();
+        }
+        self.conversion_head_len = new_len;
+
+        let head: String = self.input_buf.text.chars().take(new_len).collect();
+        let candidates = self.build_conversion_candidates(&head, self.config.num_candidates, false);
+        let candidate_list = Self::to_candidate_list(&head, candidates);
+        self.enter_conversion_state(&head, candidate_list)
     }
 
     /// Transition to Conversion state with the given reading and candidate list.
@@ -259,10 +302,7 @@ impl InputMethodEngine {
     fn enter_conversion_state(&mut self, reading: &str, candidates: CandidateList) -> EngineResult {
         let selected_text = candidates.selected_text().unwrap_or(reading).to_string();
 
-        let preedit = Preedit::from_segments(
-            vec![PreeditSegment::highlighted(&selected_text)],
-            selected_text.chars().count(),
-        );
+        let preedit = self.build_split_conversion_preedit(&selected_text);
 
         self.state = InputState::Conversion {
             preedit: preedit.clone(),
@@ -593,6 +633,10 @@ impl InputMethodEngine {
             Keysym::F8 => self.transform_from_conversion(KanaTransform::HalfKatakana),
             Keysym::F9 => self.ascii_transform_from_conversion(true),
             Keysym::F10 => self.ascii_transform_from_conversion(false),
+            // Shift+←/→: shrink / grow the conversion range (the tail of
+            // the reading stays as raw kana).
+            Keysym::LEFT if key.modifiers.shift_key => self.resize_conversion(false),
+            Keysym::RIGHT if key.modifiers.shift_key => self.resize_conversion(true),
             _ => {
                 // Ctrl+N / Ctrl+P: emacs-style candidate navigation
                 if key.modifiers.control_key && !key.modifiers.alt_key {
@@ -653,11 +697,14 @@ impl InputMethodEngine {
         // Skip learning when the buffer is a `:shortcode` query — the
         // reading would be e.g. `:smile`, which isn't a hiragana key
         // and would corrupt the kana-keyed learning cache.
+        // Learning records only the converted head; the raw tail from a
+        // shrunk conversion range is appended to the commit verbatim.
         if self.input_mode != InputMode::Emoji
             && let Some(reading) = &reading
         {
             self.record_learning(reading, &text);
         }
+        let text = format!("{}{}", text, self.conversion_tail());
 
         self.state = InputState::Empty;
         self.input_buf.text.clear();
@@ -683,6 +730,7 @@ impl InputMethodEngine {
         {
             self.record_learning(reading, &text);
         }
+        let text = format!("{}{}", text, self.conversion_tail());
 
         self.state = InputState::Empty;
         self.input_buf.text.clear();
@@ -816,10 +864,12 @@ impl InputMethodEngine {
             (text, reading)
         };
 
-        // Record learning before committing
+        // Record learning before committing (head only; the raw tail from
+        // a shrunk conversion range is appended verbatim)
         if let Some(reading) = &reading {
             self.record_learning(reading, &selected_text);
         }
+        let selected_text = format!("{}{}", selected_text, self.conversion_tail());
 
         // Commit immediately after digit selection
 
@@ -832,18 +882,26 @@ impl InputMethodEngine {
             .with_action(EngineAction::Commit(selected_text))
     }
 
+    /// Build the Conversion-state preedit: the selected candidate for the
+    /// converted head (highlighted), followed by the unconverted tail of
+    /// the reading (plain underline) when the range was shrunk.
+    fn build_split_conversion_preedit(&self, selected_text: &str) -> Preedit {
+        let tail = self.conversion_tail();
+        let caret = selected_text.chars().count() + tail.chars().count();
+        let mut segments = vec![PreeditSegment::highlighted(selected_text)];
+        if !tail.is_empty() {
+            segments.push(PreeditSegment::new(tail, AttributeType::Underline));
+        }
+        Preedit::from_segments(segments, caret)
+    }
+
     /// Update preedit after candidate selection change
     fn update_conversion_preedit(
         &mut self,
         selected_text: &str,
         candidates: &CandidateList,
     ) -> EngineResult {
-        let mut preedit = Preedit::with_text(selected_text);
-        preedit.set_attributes(vec![PreeditAttribute::new(
-            0,
-            selected_text.chars().count(),
-            AttributeType::Highlight,
-        )]);
+        let preedit = self.build_split_conversion_preedit(selected_text);
 
         if let Some(p) = self.state.preedit_mut() {
             *p = preedit.clone();
