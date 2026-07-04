@@ -591,6 +591,8 @@ impl InputMethodEngine {
             Keysym::F6 => self.transform_from_conversion(KanaTransform::Hiragana),
             Keysym::F7 => self.transform_from_conversion(KanaTransform::Katakana),
             Keysym::F8 => self.transform_from_conversion(KanaTransform::HalfKatakana),
+            Keysym::F9 => self.ascii_transform_from_conversion(true),
+            Keysym::F10 => self.ascii_transform_from_conversion(false),
             _ => {
                 // Ctrl+N / Ctrl+P: emacs-style candidate navigation
                 if key.modifiers.control_key && !key.modifiers.alt_key {
@@ -659,7 +661,9 @@ impl InputMethodEngine {
 
         self.state = InputState::Empty;
         self.input_buf.text.clear();
+        self.raw_keys = None;
         self.exit_emoji_mode();
+        self.exit_alphabet_mode_if_temporary();
 
         EngineResult::consumed()
             .with_action(EngineAction::UpdatePreedit(Preedit::new()))
@@ -683,6 +687,7 @@ impl InputMethodEngine {
         self.state = InputState::Empty;
         self.input_buf.text.clear();
         self.exit_emoji_mode();
+        self.exit_alphabet_mode_if_temporary();
 
         // Start new input with the character
         let new_input_result = self.start_input(ch);
@@ -704,6 +709,16 @@ impl InputMethodEngine {
             return result;
         }
         self.apply_composing_transform(transform)
+    }
+
+    /// F9/F10 during conversion: cancel back to composing, then apply the
+    /// ASCII transform of the raw keystrokes.
+    fn ascii_transform_from_conversion(&mut self, fullwidth: bool) -> EngineResult {
+        let result = self.cancel_conversion();
+        if !matches!(self.state, InputState::Composing { .. }) {
+            return result;
+        }
+        self.apply_ascii_transform(fullwidth)
     }
 
     pub(super) fn cancel_conversion(&mut self) -> EngineResult {

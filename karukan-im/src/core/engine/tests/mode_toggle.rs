@@ -4,7 +4,10 @@ use super::*;
 
 #[test]
 fn test_mode_toggle_key_switches_alphabet_to_hiragana() {
+    // Persist option keeps alphabet mode across the commit so the
+    // toggle key itself is what switches back to hiragana here.
     let mut engine = InputMethodEngine::new();
+    engine.config.shift_alphabet_persist = true;
 
     // Enter alphabet mode via Shift+A
     engine.process_key(&press_shift('A'));

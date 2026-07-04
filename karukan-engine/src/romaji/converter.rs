@@ -205,10 +205,16 @@ impl RomajiConverter {
                 self.output.push_str(h);
                 self.buffer.drain(..search.matched_len);
             } else {
-                // No match, pass through first character
+                // No match, pass through first character. A dangling "n"
+                // resolves to ん (standard IME behavior: "nihon" → にほん).
                 if let Some(ch) = self.buffer.chars().next() {
-                    result.push(ch);
-                    self.output.push(ch);
+                    if ch == 'n' {
+                        result.push('ん');
+                        self.output.push('ん');
+                    } else {
+                        result.push(ch);
+                        self.output.push(ch);
+                    }
                     self.buffer.remove(0);
                 }
             }
@@ -364,6 +370,33 @@ mod tests {
         assert_eq!(flushed, "k");
         assert_eq!(conv.output(), "k");
         assert_eq!(conv.buffer(), "");
+    }
+
+    #[test]
+    fn test_flush_resolves_trailing_n() {
+        // Standard IME behavior: a dangling "n" resolves to ん on flush
+        // ("nihon" + convert/commit → にほん, not にほn).
+        let mut conv = RomajiConverter::new();
+        "nihon".chars().for_each(|c| {
+            conv.push(c);
+        });
+        assert_eq!(conv.buffer(), "n");
+
+        let flushed = conv.flush();
+        assert_eq!(flushed, "ん");
+        assert_eq!(conv.output(), "にほん");
+    }
+
+    #[test]
+    fn test_flush_resolves_n_before_dangling_consonant() {
+        // "ny" flushes to んy (the n resolves, the y passes through).
+        let mut conv = RomajiConverter::new();
+        "ny".chars().for_each(|c| {
+            conv.push(c);
+        });
+
+        let flushed = conv.flush();
+        assert_eq!(flushed, "んy");
     }
 
     #[test]

@@ -21,6 +21,20 @@ pub struct Settings {
     pub conversion: ConversionSettings,
     /// Learning cache settings
     pub learning: LearningSettings,
+    /// Input behavior settings
+    #[serde(default)]
+    pub input: InputSettings,
+}
+
+/// Input behavior settings
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InputSettings {
+    /// Keep the Shift+letter alphabet mode active after the composition
+    /// ends. `false` (default) reverts to hiragana on commit/cancel,
+    /// matching standard IMEs (macOS Japanese IM, Mozc). `true` keeps the
+    /// pre-existing karukan behavior where the mode persists until 右⌘/かな.
+    #[serde(default)]
+    pub shift_alphabet_persist: bool,
 }
 
 /// Conversion strategy mode

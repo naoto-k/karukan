@@ -33,7 +33,23 @@ impl InputMethodEngine {
             .with_action(EngineAction::UpdateAuxText(aux))
     }
 
-    /// Apply a one-shot F6/F7/F8 transform to the current composition
+    /// F9/F10: ASCII transform of the raw keystrokes, cycling the case
+    /// (as-typed → UPPER → Capitalized) on repeated presses of the same key.
+    pub(super) fn apply_ascii_transform(&mut self, fullwidth: bool) -> EngineResult {
+        let case = match self.composing_transform {
+            Some(KanaTransform::FullwidthAscii(case)) if fullwidth => case.next(),
+            Some(KanaTransform::HalfwidthAscii(case)) if !fullwidth => case.next(),
+            _ => AsciiCase::AsTyped,
+        };
+        let transform = if fullwidth {
+            KanaTransform::FullwidthAscii(case)
+        } else {
+            KanaTransform::HalfwidthAscii(case)
+        };
+        self.apply_composing_transform(transform)
+    }
+
+    /// Apply a one-shot F6-F10 transform to the current composition
     /// (macOS-standard 再変換). The transform affects display and commit
     /// only; any subsequent edit clears it, so the next input is normal
     /// hiragana again.

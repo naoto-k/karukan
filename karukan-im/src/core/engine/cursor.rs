@@ -24,11 +24,15 @@ impl InputMethodEngine {
 
     /// Handle backspace in composing mode
     pub(super) fn backspace_composing(&mut self) -> EngineResult {
-        // Editing clears the one-shot F6/F7/F8 transform.
+        // Editing clears the one-shot F6-F10 transform.
         self.composing_transform = None;
         // If romaji buffer is not empty, backspace from buffer (not from composed text)
         if !self.converters.romaji.buffer().is_empty() {
             self.converters.romaji.backspace();
+            // A buffer backspace undoes exactly one keystroke.
+            if let Some(raw) = self.raw_keys.as_mut() {
+                raw.pop();
+            }
             if let Some(result) = self.try_reset_if_empty() {
                 return result;
             }
@@ -42,6 +46,9 @@ impl InputMethodEngine {
         // Remove character before cursor from composed_hiragana
         if self.input_buf.cursor_pos > 0 {
             self.input_buf.remove_char_before_cursor();
+            // One composed char rarely equals one keystroke ("か" = "ka"),
+            // so the raw record can no longer be trusted.
+            self.raw_keys = None;
         } else {
             // Nothing to delete
             return EngineResult::consumed();
@@ -69,8 +76,10 @@ impl InputMethodEngine {
 
     /// Handle delete key in hiragana mode
     pub(super) fn delete_composing(&mut self) -> EngineResult {
-        // Editing clears the one-shot F6/F7/F8 transform.
+        // Editing clears the one-shot F6-F10 transform and breaks the
+        // raw-keystroke record.
         self.composing_transform = None;
+        self.raw_keys = None;
         // If romaji buffer is not empty, don't delete from composed (buffer is at cursor)
         if !self.converters.romaji.buffer().is_empty() {
             return EngineResult::consumed();

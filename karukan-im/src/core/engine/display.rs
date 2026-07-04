@@ -21,22 +21,43 @@ impl InputMethodEngine {
             .collect();
         let buffer = self.converters.romaji.buffer();
 
-        // F6/F7/F8 one-shot transform wins over the katakana-mode display.
-        let apply = |text: String| -> String {
-            match self.composing_transform {
-                Some(KanaTransform::Hiragana) => karukan_engine::katakana_to_hiragana(&text),
-                Some(KanaTransform::Katakana) => karukan_engine::hiragana_to_katakana(&text),
-                Some(KanaTransform::HalfKatakana) => {
-                    karukan_engine::hiragana_to_half_katakana(&text)
-                }
-                None if self.input_mode == InputMode::Katakana => {
-                    karukan_engine::hiragana_to_katakana(&text)
-                }
-                None => text,
-            }
+        let katakana = self.input_mode == InputMode::Katakana;
+        let display_before = if katakana {
+            karukan_engine::hiragana_to_katakana(&before)
+        } else {
+            before
+        };
+        let display_after = if katakana {
+            karukan_engine::hiragana_to_katakana(&after)
+        } else {
+            after
         };
 
-        format!("{}{}{}", apply(before), buffer, apply(after))
+        format!("{}{}{}", display_before, buffer, display_after)
+    }
+
+    /// Render the composition under a one-shot F6-F10 transform. Kana
+    /// transforms operate on the reading; ASCII transforms operate on the
+    /// raw keystrokes (falling back to reverse transliteration when the
+    /// raw record was invalidated by mid-composition edits).
+    pub(super) fn transform_composition(&self, transform: KanaTransform) -> String {
+        let reading = &self.input_buf.text;
+        match transform {
+            KanaTransform::Hiragana => karukan_engine::katakana_to_hiragana(reading),
+            KanaTransform::Katakana => karukan_engine::hiragana_to_katakana(reading),
+            KanaTransform::HalfKatakana => karukan_engine::hiragana_to_half_katakana(reading),
+            KanaTransform::FullwidthAscii(case) => apply_ascii_case(&self.raw_for_ascii(), case)
+                .chars()
+                .map(karukan_engine::ascii_to_fullwidth_char)
+                .collect(),
+            KanaTransform::HalfwidthAscii(case) => apply_ascii_case(&self.raw_for_ascii(), case),
+        }
+    }
+
+    fn raw_for_ascii(&self) -> String {
+        self.raw_keys
+            .clone()
+            .unwrap_or_else(|| karukan_engine::hiragana_to_romaji(&self.input_buf.text))
     }
 
     /// Get the caret position in the display text (in characters)
@@ -48,11 +69,11 @@ impl InputMethodEngine {
     /// If live conversion text is present, shows live_text + romaji_buffer with caret at end.
     /// Otherwise shows the input buffer display with cursor-based caret.
     pub(super) fn build_composing_preedit(&self) -> Preedit {
-        let (display, caret) = if self.composing_transform.is_some() {
+        let (display, caret) = if let Some(transform) = self.composing_transform {
             // Transformed display can change char counts (e.g. が → ｶﾞ), so
             // the caret is pinned to the end; the transform is applied to
             // the whole composition anyway.
-            let display = self.build_input_display();
+            let display = self.transform_composition(transform);
             let caret = display.chars().count();
             (display, caret)
         } else if !self.live.text.is_empty() {
@@ -278,6 +299,24 @@ impl InputMethodEngine {
             context.chars().skip(start).collect()
         } else {
             context.to_string()
+        }
+    }
+}
+
+/// Apply the F9/F10 case cycle to an ASCII string. `Capitalized` uppercases
+/// the first character and lowercases the rest (MS-IME / macOS behavior).
+fn apply_ascii_case(text: &str, case: AsciiCase) -> String {
+    match case {
+        AsciiCase::AsTyped => text.to_string(),
+        AsciiCase::Upper => text.to_uppercase(),
+        AsciiCase::Capitalized => {
+            let mut chars = text.chars();
+            match chars.next() {
+                Some(first) => {
+                    first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+                }
+                None => String::new(),
+            }
         }
     }
 }

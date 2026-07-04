@@ -36,3 +36,9 @@ live_conversion = true
 enabled = true
 # 学習エントリの最大数
 max_entries = 10000
+
+[input]
+# Shift+英字で入る英数字モードを確定後も維持する
+# false: 確定・キャンセルでひらがなに戻る（macOS標準IME・Mozc準拠）
+# true: 右⌘/かなキーを押すまで英数字モードを維持（従来のkarukan動作）
+shift_alphabet_persist = false

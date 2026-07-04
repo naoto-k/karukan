@@ -229,7 +229,10 @@ fn test_mixed_hiragana_alphabet_input() {
 
 #[test]
 fn test_alphabet_mode_persists_across_commit() {
+    // Legacy behavior, opt-in via shift_alphabet_persist = true
+    // (the default now ends the mode with the composition).
     let mut engine = InputMethodEngine::new();
+    engine.config.shift_alphabet_persist = true;
 
     // Enter alphabet mode via Shift+H
     engine.process_key(&press_shift('H'));
@@ -251,6 +254,7 @@ fn test_alphabet_mode_persists_across_commit() {
 #[test]
 fn test_alphabet_mode_cancel_clears_flags() {
     let mut engine = InputMethodEngine::new();
+    engine.config.shift_alphabet_persist = true;
 
     // Enter alphabet mode via Shift+A, type, cancel
     engine.process_key(&press_shift('A'));
@@ -258,7 +262,7 @@ fn test_alphabet_mode_cancel_clears_flags() {
 
     engine.process_key(&press_key(Keysym::ESCAPE));
     assert!(matches!(engine.state(), InputState::Empty));
-    // Mode persists even after cancel
+    // Mode persists even after cancel (persist option enabled)
     assert!(engine.input_mode == InputMode::Alphabet);
 }
 

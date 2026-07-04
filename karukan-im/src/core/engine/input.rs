@@ -203,6 +203,7 @@ impl InputMethodEngine {
     pub(super) fn start_input(&mut self, ch: char) -> EngineResult {
         self.converters.romaji.reset();
         self.input_buf.clear();
+        self.raw_keys = Some(ch.to_string());
 
         if self.input_mode == InputMode::Alphabet {
             self.input_buf.insert(&ch.to_string());
@@ -287,6 +288,8 @@ impl InputMethodEngine {
             Keysym::F6 => self.apply_composing_transform(KanaTransform::Hiragana),
             Keysym::F7 => self.apply_composing_transform(KanaTransform::Katakana),
             Keysym::F8 => self.apply_composing_transform(KanaTransform::HalfKatakana),
+            Keysym::F9 => self.apply_ascii_transform(true),
+            Keysym::F10 => self.apply_ascii_transform(false),
             Keysym::LEFT => self.move_caret_left(),
             Keysym::RIGHT => self.move_caret_right(),
             Keysym::HOME => self.move_caret_home(),
@@ -341,6 +344,7 @@ impl InputMethodEngine {
         }
         self.input_mode = InputMode::Emoji;
         self.input_buf.insert(":");
+        self.raw_keys = Some(":".to_string());
         self.refresh_input_state()
     }
 
@@ -359,8 +363,17 @@ impl InputMethodEngine {
     /// Input a character during composing.
     /// In alphabet mode, inserts directly; otherwise goes through romaji conversion.
     pub(super) fn input_char(&mut self, ch: char) -> EngineResult {
-        // Editing clears the one-shot F6/F7/F8 transform.
+        // Editing clears the one-shot F6-F10 transform.
         self.composing_transform = None;
+        // Record the keystroke for F9/F10; insertion away from the end
+        // breaks the raw-to-reading correspondence, so invalidate then.
+        if self.input_buf.cursor_pos == self.input_buf.text.chars().count() {
+            if let Some(raw) = self.raw_keys.as_mut() {
+                raw.push(ch);
+            }
+        } else {
+            self.raw_keys = None;
+        }
         if matches!(self.input_mode, InputMode::Alphabet | InputMode::Emoji) {
             self.input_buf.insert(&ch.to_string());
             return self.refresh_input_state();
@@ -411,12 +424,8 @@ impl InputMethodEngine {
             self.first_emoji_candidate(&reading)
                 .unwrap_or_else(|| reading.clone())
         } else if let Some(transform) = self.composing_transform {
-            // F6/F7/F8 one-shot transform: commit exactly what is displayed
-            match transform {
-                KanaTransform::Hiragana => karukan_engine::katakana_to_hiragana(&reading),
-                KanaTransform::Katakana => karukan_engine::hiragana_to_katakana(&reading),
-                KanaTransform::HalfKatakana => karukan_engine::hiragana_to_half_katakana(&reading),
-            }
+            // F6-F10 one-shot transform: commit exactly what is displayed
+            self.transform_composition(transform)
         } else if self.input_mode == InputMode::Katakana {
             // Katakana mode always commits katakana, ignoring live conversion
             karukan_engine::hiragana_to_katakana(&reading)
@@ -431,8 +440,10 @@ impl InputMethodEngine {
             self.state = InputState::Empty;
             self.input_buf.clear();
             self.composing_transform = None;
+            self.raw_keys = None;
             self.live.text.clear();
             self.chunks.clear();
+            self.exit_alphabet_mode_if_temporary();
             return EngineResult::consumed()
                 .with_action(EngineAction::HideCandidates)
                 .with_action(EngineAction::HideAuxText);
@@ -442,17 +453,25 @@ impl InputMethodEngine {
         // Skip the learning record for emoji mode — the buffer holds
         // a Slack-style query like `:smile`, not a hiragana reading,
         // so storing it would corrupt the kana-keyed learning cache.
-        if self.input_mode != InputMode::Emoji {
+        // Also skip F9/F10 ASCII commits: the text is the raw keystrokes,
+        // not a conversion of the kana reading.
+        let ascii_transform = matches!(
+            self.composing_transform,
+            Some(KanaTransform::FullwidthAscii(_) | KanaTransform::HalfwidthAscii(_))
+        );
+        if self.input_mode != InputMode::Emoji && !ascii_transform {
             self.record_learning(&reading, &text);
         }
 
         self.converters.romaji.reset();
         self.input_buf.clear();
         self.composing_transform = None;
+        self.raw_keys = None;
         self.live.text.clear();
         self.chunks.clear();
         self.state = InputState::Empty;
         self.exit_emoji_mode();
+        self.exit_alphabet_mode_if_temporary();
 
         // HideCandidates is required here: the auto-suggest/live-conversion
         // window may be open while Composing, and the macOS frontend's
@@ -505,6 +524,7 @@ impl InputMethodEngine {
 
         self.converters.romaji.reset();
         self.input_buf.clear();
+        self.raw_keys = None;
         self.live.text.clear();
         self.chunks.clear();
         self.state = InputState::Empty;
@@ -512,6 +532,7 @@ impl InputMethodEngine {
         // whatever mode they were in before typing `:` so their next
         // word doesn't unexpectedly stay in ASCII-passthrough mode.
         self.exit_emoji_mode();
+        self.exit_alphabet_mode_if_temporary();
 
         let mut result = EngineResult::consumed()
             .with_action(EngineAction::UpdatePreedit(Preedit::new()))

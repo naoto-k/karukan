@@ -141,9 +141,15 @@ pub struct InputMethodEngine {
     pre_emoji_mode: Option<InputMode>,
     /// Composed input buffer (hiragana text, cursor position)
     input_buf: InputBuffer,
-    /// One-shot F6/F7/F8 transform of the current composition
+    /// One-shot F6-F10 transform of the current composition
     /// (macOS-standard 再変換 keys). None = no transform.
     composing_transform: Option<KanaTransform>,
+    /// The raw keystrokes of the current composition, used by the F9/F10
+    /// ASCII transforms ("nihon" typed → F10 → "nihon"). `None` once a
+    /// mid-composition edit (backspace on composed text, delete, insertion
+    /// away from the end) breaks the correspondence; F9/F10 then fall back
+    /// to reverse transliteration of the reading.
+    raw_keys: Option<String>,
     /// Live conversion state
     live: LiveConversion,
     /// Internal chunking of the composing buffer used by
@@ -176,6 +182,7 @@ impl InputMethodEngine {
             pre_emoji_mode: None,
             input_buf: InputBuffer::new(),
             composing_transform: None,
+            raw_keys: None,
             live: LiveConversion::default(),
             chunks: Vec::new(),
             dicts: Dictionaries::default(),
@@ -250,6 +257,7 @@ impl InputMethodEngine {
         self.pre_emoji_mode = None;
         self.input_buf.clear();
         self.composing_transform = None;
+        self.raw_keys = None;
         self.live.text.clear();
         self.chunks.clear();
         self.metrics = ConversionMetrics::default();
@@ -266,12 +274,22 @@ impl InputMethodEngine {
         }
     }
 
+    /// Standard-IME behavior: the Shift+letter alphabet mode is scoped to a
+    /// single composition. Called when a composition ends (commit / cancel /
+    /// erased to empty); a no-op when `shift_alphabet_persist` is set.
+    fn exit_alphabet_mode_if_temporary(&mut self) {
+        if !self.config.shift_alphabet_persist && self.input_mode == InputMode::Alphabet {
+            self.input_mode = InputMode::Hiragana;
+        }
+    }
+
     /// If the display is empty, reset to Empty state and return the result.
     /// Returns None if display is not empty (caller should continue normally).
     fn try_reset_if_empty(&mut self) -> Option<EngineResult> {
         if self.build_input_display().is_empty() {
             self.state = InputState::Empty;
             self.input_buf.clear();
+            self.raw_keys = None;
             // Erasing the whole buffer ends the composition: drop the live
             // conversion text and the chunk cache so neither leaks into the
             // next composing session (build_composing_preedit would otherwise
@@ -286,6 +304,7 @@ impl InputMethodEngine {
             // as a literal emoji-query char (and so a Katakana-mode user
             // lands back in Katakana, not Hiragana).
             self.exit_emoji_mode();
+            self.exit_alphabet_mode_if_temporary();
             Some(
                 EngineResult::consumed()
                     .with_action(EngineAction::UpdatePreedit(Preedit::new()))

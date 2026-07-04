@@ -88,6 +88,9 @@ pub struct EngineConfig {
     pub strategy: StrategyMode,
     /// Whether live conversion is enabled at engine startup
     pub live_conversion: bool,
+    /// Keep the Shift+letter alphabet mode after the composition ends
+    /// (false = revert to hiragana on commit/cancel, standard-IME behavior)
+    pub shift_alphabet_persist: bool,
 }
 
 impl EngineConfig {
@@ -108,6 +111,7 @@ impl EngineConfig {
             max_latency_ms: settings.conversion.max_latency_ms,
             strategy: settings.conversion.strategy,
             live_conversion: settings.conversion.live_conversion,
+            shift_alphabet_persist: settings.input.shift_alphabet_persist,
         }
     }
 }
@@ -124,6 +128,7 @@ impl Default for EngineConfig {
             max_latency_ms: 100,
             strategy: StrategyMode::default(),
             live_conversion: false,
+            shift_alphabet_persist: false,
         }
     }
 }
@@ -151,6 +156,29 @@ pub(crate) enum KanaTransform {
     Katakana,
     /// F8 — half-width katakana
     HalfKatakana,
+    /// F9 — full-width ASCII of the raw keystrokes (case cycles on repeat)
+    FullwidthAscii(AsciiCase),
+    /// F10 — half-width ASCII of the raw keystrokes (case cycles on repeat)
+    HalfwidthAscii(AsciiCase),
+}
+
+/// Case applied by the F9/F10 ASCII transforms. Repeated presses of the
+/// same key cycle as-typed → UPPER → Capitalized (MS-IME / macOS order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsciiCase {
+    AsTyped,
+    Upper,
+    Capitalized,
+}
+
+impl AsciiCase {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::AsTyped => Self::Upper,
+            Self::Upper => Self::Capitalized,
+            Self::Capitalized => Self::AsTyped,
+        }
+    }
 }
 
 /// Input mode for the IME engine
