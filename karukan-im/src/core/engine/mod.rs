@@ -155,6 +155,14 @@ pub struct InputMethodEngine {
     /// appended to the preedit and the commit). Only meaningful while in
     /// Conversion state; reset by `start_conversion`.
     conversion_head_len: usize,
+    /// Which part of a split conversion the candidate list targets
+    /// (plain ←/→ moves it, like the segment focus of standard IMEs).
+    conversion_focus: ConversionFocus,
+    /// Frozen candidate choice for the head while focus is on the tail.
+    conversion_head_choice: Option<String>,
+    /// Frozen candidate choice for the tail while focus is on the head
+    /// (None = the tail stays raw kana).
+    conversion_tail_choice: Option<String>,
     /// Live conversion state
     live: LiveConversion,
     /// Internal chunking of the composing buffer used by
@@ -189,6 +197,9 @@ impl InputMethodEngine {
             composing_transform: None,
             raw_keys: None,
             conversion_head_len: 0,
+            conversion_focus: ConversionFocus::Head,
+            conversion_head_choice: None,
+            conversion_tail_choice: None,
             live: LiveConversion::default(),
             chunks: Vec::new(),
             dicts: Dictionaries::default(),

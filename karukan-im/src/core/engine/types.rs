@@ -181,6 +181,18 @@ impl AsciiCase {
     }
 }
 
+/// Which part of a split conversion (Shift+←/→ resized) the candidate
+/// list currently targets. Plain ←/→ moves this focus, like the segment
+/// focus of standard IMEs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ConversionFocus {
+    /// The converted head of the reading
+    #[default]
+    Head,
+    /// The raw-kana tail beyond the conversion range
+    Tail,
+}
+
 /// Input mode for the IME engine
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputMode {

@@ -204,6 +204,7 @@ impl InputMethodEngine {
         // A fresh conversion always targets the whole reading; Shift+←/→
         // resizes this afterwards.
         self.conversion_head_len = reading.chars().count();
+        self.reset_conversion_focus();
 
         // Get candidates from kanji converter (use full num_candidates for explicit conversion)
         let mut candidates =
@@ -260,6 +261,15 @@ impl InputMethodEngine {
         )
     }
 
+    /// The converted head of the reading (first `conversion_head_len` chars).
+    fn conversion_head(&self) -> String {
+        self.input_buf
+            .text
+            .chars()
+            .take(self.conversion_head_len)
+            .collect()
+    }
+
     /// The part of the reading beyond the converted head (raw kana shown
     /// after the highlighted segment and appended verbatim on commit).
     fn conversion_tail(&self) -> String {
@@ -268,6 +278,102 @@ impl InputMethodEngine {
             .chars()
             .skip(self.conversion_head_len)
             .collect()
+    }
+
+    /// Reset the split-conversion focus state (called whenever the
+    /// conversion boundary changes or the Conversion state is left).
+    fn reset_conversion_focus(&mut self) {
+        self.conversion_focus = ConversionFocus::Head;
+        self.conversion_head_choice = None;
+        self.conversion_tail_choice = None;
+    }
+
+    /// Advance the candidate cursor until `text` is selected (no-op when
+    /// the text isn't in the list). Used to restore a segment's previous
+    /// choice when focus returns to it.
+    fn select_candidate_text(candidates: &mut CandidateList, text: &str) {
+        for _ in 0..candidates.len() {
+            if candidates.selected_text() == Some(text) {
+                return;
+            }
+            candidates.move_next();
+        }
+    }
+
+    /// Plain ←/→ in Conversion state: move the focus between the converted
+    /// head and the raw tail (standard-IME segment focus). Always consumed
+    /// so arrow keys never leak to the application mid-conversion.
+    fn move_conversion_focus(&mut self, forward: bool) -> EngineResult {
+        if !matches!(self.state, InputState::Conversion { .. }) {
+            return EngineResult::not_consumed();
+        }
+        let tail = self.conversion_tail();
+        match (self.conversion_focus, forward) {
+            (ConversionFocus::Head, true) if !tail.is_empty() => {
+                // Freeze the head choice, then build candidates for the tail.
+                if let Some((text, _)) = self.selected_conversion_info() {
+                    self.conversion_head_choice = Some(text);
+                }
+                self.conversion_focus = ConversionFocus::Tail;
+                let candidates =
+                    self.build_conversion_candidates(&tail, self.config.num_candidates, false);
+                let mut list = Self::to_candidate_list(&tail, candidates);
+                if let Some(choice) = self.conversion_tail_choice.take() {
+                    Self::select_candidate_text(&mut list, &choice);
+                }
+                self.enter_conversion_state(&tail, list)
+            }
+            (ConversionFocus::Tail, false) => {
+                // Freeze the tail choice, then rebuild the head candidates.
+                if let Some((text, _)) = self.selected_conversion_info() {
+                    self.conversion_tail_choice = Some(text);
+                }
+                self.conversion_focus = ConversionFocus::Head;
+                let head = self.conversion_head();
+                let candidates =
+                    self.build_conversion_candidates(&head, self.config.num_candidates, false);
+                let mut list = Self::to_candidate_list(&head, candidates);
+                if let Some(choice) = self.conversion_head_choice.take() {
+                    Self::select_candidate_text(&mut list, &choice);
+                }
+                self.enter_conversion_state(&head, list)
+            }
+            // At an edge (or no tail): consume without doing anything.
+            _ => EngineResult::consumed(),
+        }
+    }
+
+    /// Assemble the full commit text from the focused segment's candidate
+    /// and the unfocused segment's frozen choice (or raw kana), recording
+    /// the unfocused part in the learning cache when it was converted.
+    fn assemble_conversion_commit(&mut self, focused_text: &str) -> String {
+        let head_raw = self.conversion_head();
+        let tail_raw = self.conversion_tail();
+        match self.conversion_focus {
+            ConversionFocus::Head => {
+                let tail_out = self
+                    .conversion_tail_choice
+                    .clone()
+                    .unwrap_or_else(|| tail_raw.clone());
+                if self.input_mode != InputMode::Emoji
+                    && tail_out != tail_raw
+                    && !tail_raw.is_empty()
+                {
+                    self.record_learning(&tail_raw, &tail_out);
+                }
+                format!("{}{}", focused_text, tail_out)
+            }
+            ConversionFocus::Tail => {
+                let head_out = self
+                    .conversion_head_choice
+                    .clone()
+                    .unwrap_or_else(|| head_raw.clone());
+                if self.input_mode != InputMode::Emoji && head_out != head_raw {
+                    self.record_learning(&head_raw, &head_out);
+                }
+                format!("{}{}", head_out, focused_text)
+            }
+        }
     }
 
     /// Shift+←/→ in Conversion state: shrink or grow the converted head by
@@ -288,6 +394,8 @@ impl InputMethodEngine {
             return EngineResult::consumed();
         }
         self.conversion_head_len = new_len;
+        // A boundary change invalidates both segments' frozen choices.
+        self.reset_conversion_focus();
 
         let head: String = self.input_buf.text.chars().take(new_len).collect();
         let candidates = self.build_conversion_candidates(&head, self.config.num_candidates, false);
@@ -637,6 +745,10 @@ impl InputMethodEngine {
             // the reading stays as raw kana).
             Keysym::LEFT if key.modifiers.shift_key => self.resize_conversion(false),
             Keysym::RIGHT if key.modifiers.shift_key => self.resize_conversion(true),
+            // Plain ←/→: move the focus between head and tail (standard-IME
+            // segment focus); always consumed so arrows never leak to the app.
+            Keysym::LEFT => self.move_conversion_focus(false),
+            Keysym::RIGHT => self.move_conversion_focus(true),
             _ => {
                 // Ctrl+N / Ctrl+P: emacs-style candidate navigation
                 if key.modifiers.control_key && !key.modifiers.alt_key {
@@ -704,11 +816,12 @@ impl InputMethodEngine {
         {
             self.record_learning(reading, &text);
         }
-        let text = format!("{}{}", text, self.conversion_tail());
+        let text = self.assemble_conversion_commit(&text);
 
         self.state = InputState::Empty;
         self.input_buf.text.clear();
         self.raw_keys = None;
+        self.reset_conversion_focus();
         self.exit_emoji_mode();
         self.exit_alphabet_mode_if_temporary();
 
@@ -730,10 +843,11 @@ impl InputMethodEngine {
         {
             self.record_learning(reading, &text);
         }
-        let text = format!("{}{}", text, self.conversion_tail());
+        let text = self.assemble_conversion_commit(&text);
 
         self.state = InputState::Empty;
         self.input_buf.text.clear();
+        self.reset_conversion_focus();
         self.exit_emoji_mode();
         self.exit_alphabet_mode_if_temporary();
 
@@ -773,6 +887,7 @@ impl InputMethodEngine {
         if !matches!(self.state, InputState::Conversion { .. }) {
             return EngineResult::not_consumed();
         }
+        self.reset_conversion_focus();
         let reading = self.input_buf.text.clone();
 
         if reading.is_empty() {
@@ -864,16 +979,17 @@ impl InputMethodEngine {
             (text, reading)
         };
 
-        // Record learning before committing (head only; the raw tail from
-        // a shrunk conversion range is appended verbatim)
+        // Record learning before committing (focused segment only; the
+        // unfocused segment is handled by assemble_conversion_commit)
         if let Some(reading) = &reading {
             self.record_learning(reading, &selected_text);
         }
-        let selected_text = format!("{}{}", selected_text, self.conversion_tail());
+        let selected_text = self.assemble_conversion_commit(&selected_text);
 
         // Commit immediately after digit selection
 
         self.state = InputState::Empty;
+        self.reset_conversion_focus();
 
         EngineResult::consumed()
             .with_action(EngineAction::UpdatePreedit(Preedit::new()))
@@ -882,15 +998,33 @@ impl InputMethodEngine {
             .with_action(EngineAction::Commit(selected_text))
     }
 
-    /// Build the Conversion-state preedit: the selected candidate for the
-    /// converted head (highlighted), followed by the unconverted tail of
-    /// the reading (plain underline) when the range was shrunk.
+    /// Build the Conversion-state preedit: the focused segment's selected
+    /// candidate (highlighted) plus the unfocused segment's frozen choice
+    /// or raw kana (plain underline) when the range was shrunk.
     fn build_split_conversion_preedit(&self, selected_text: &str) -> Preedit {
-        let tail = self.conversion_tail();
-        let caret = selected_text.chars().count() + tail.chars().count();
-        let mut segments = vec![PreeditSegment::highlighted(selected_text)];
-        if !tail.is_empty() {
-            segments.push(PreeditSegment::new(tail, AttributeType::Underline));
+        let mut segments = Vec::with_capacity(2);
+        let mut caret = selected_text.chars().count();
+        match self.conversion_focus {
+            ConversionFocus::Head => {
+                segments.push(PreeditSegment::highlighted(selected_text));
+                let tail = self
+                    .conversion_tail_choice
+                    .clone()
+                    .unwrap_or_else(|| self.conversion_tail());
+                if !tail.is_empty() {
+                    caret += tail.chars().count();
+                    segments.push(PreeditSegment::new(tail, AttributeType::Underline));
+                }
+            }
+            ConversionFocus::Tail => {
+                let head = self
+                    .conversion_head_choice
+                    .clone()
+                    .unwrap_or_else(|| self.conversion_head());
+                caret += head.chars().count();
+                segments.insert(0, PreeditSegment::new(head, AttributeType::Underline));
+                segments.push(PreeditSegment::highlighted(selected_text));
+            }
         }
         Preedit::from_segments(segments, caret)
     }

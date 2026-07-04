@@ -129,6 +129,138 @@ fn test_digit_select_appends_tail() {
     assert_eq!(committed_text(&result).as_deref(), Some("にほん"));
 }
 
+// --- Focus movement between the converted head and the raw tail ---
+
+#[test]
+fn test_plain_arrows_are_consumed_without_tail() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "ai");
+    engine.process_key(&press_key(Keysym::SPACE));
+    let before = engine.preedit().unwrap().text().to_string();
+
+    // No tail: arrows are consumed no-ops (never leaked to the app).
+    let result = engine.process_key(&press_key(Keysym::RIGHT));
+    assert!(result.consumed);
+    assert!(matches!(engine.state, InputState::Conversion { .. }));
+    assert_eq!(engine.preedit().unwrap().text(), before);
+
+    let result = engine.process_key(&press_key(Keysym::LEFT));
+    assert!(result.consumed);
+    assert_eq!(engine.preedit().unwrap().text(), before);
+}
+
+#[test]
+fn test_right_moves_focus_to_tail() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "nihonn");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_shift_key(Keysym::LEFT)); // head にほ / tail ん
+
+    let result = engine.process_key(&press_key(Keysym::RIGHT));
+    assert!(result.consumed);
+
+    // Candidates are now for the tail ん (katakana fallback ン).
+    let candidates = shown_candidates(&result).expect("tail candidates should be shown");
+    assert!(
+        candidates.iter().any(|c| c == "ン"),
+        "candidates should be for the tail ん, got {:?}",
+        candidates
+    );
+    // Preedit: frozen head choice にほ + selected tail candidate ん.
+    assert_eq!(engine.preedit().unwrap().text(), "にほん");
+}
+
+#[test]
+fn test_tail_candidate_selection_commits_both_parts() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "nihonn");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_shift_key(Keysym::LEFT));
+    engine.process_key(&press_key(Keysym::RIGHT));
+
+    // Pick the katakana tail candidate ン.
+    let mut selected = String::new();
+    for _ in 0..10 {
+        engine.process_key(&press_key(Keysym::SPACE));
+        if let InputState::Conversion { candidates, .. } = &engine.state {
+            selected = candidates.selected_text().unwrap_or("").to_string();
+            if selected == "ン" {
+                break;
+            }
+        }
+    }
+    assert_eq!(selected, "ン", "should reach the katakana tail candidate");
+
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert_eq!(committed_text(&result).as_deref(), Some("にほン"));
+}
+
+#[test]
+fn test_left_returns_focus_to_head_preserving_choice() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "nihonn");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_shift_key(Keysym::LEFT));
+
+    // Choose the katakana head candidate ニホ.
+    let mut selected = String::new();
+    for _ in 0..10 {
+        engine.process_key(&press_key(Keysym::SPACE));
+        if let InputState::Conversion { candidates, .. } = &engine.state {
+            selected = candidates.selected_text().unwrap_or("").to_string();
+            if selected == "ニホ" {
+                break;
+            }
+        }
+    }
+    assert_eq!(selected, "ニホ");
+
+    // Move to the tail and back: the head selection must be preserved.
+    engine.process_key(&press_key(Keysym::RIGHT));
+    let result = engine.process_key(&press_key(Keysym::LEFT));
+    assert!(result.consumed);
+    if let InputState::Conversion { candidates, .. } = &engine.state {
+        assert_eq!(candidates.selected_text(), Some("ニホ"));
+    } else {
+        panic!("should be back in Conversion focused on the head");
+    }
+
+    let result = engine.process_key(&press_key(Keysym::RETURN));
+    assert_eq!(committed_text(&result).as_deref(), Some("ニホん"));
+}
+
+#[test]
+fn test_focus_move_is_noop_at_edges() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "nihonn");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_shift_key(Keysym::LEFT));
+
+    // ← while already on the head: consumed no-op.
+    let result = engine.process_key(&press_key(Keysym::LEFT));
+    assert!(result.consumed);
+    assert_eq!(engine.preedit().unwrap().text(), "にほん");
+
+    // → twice: second one is a consumed no-op on the tail.
+    engine.process_key(&press_key(Keysym::RIGHT));
+    let result = engine.process_key(&press_key(Keysym::RIGHT));
+    assert!(result.consumed);
+    assert_eq!(engine.preedit().unwrap().text(), "にほん");
+}
+
+#[test]
+fn test_escape_after_focus_move_restores_full_reading() {
+    let mut engine = InputMethodEngine::new();
+    type_str(&mut engine, "nihonn");
+    engine.process_key(&press_key(Keysym::SPACE));
+    engine.process_key(&press_shift_key(Keysym::LEFT));
+    engine.process_key(&press_key(Keysym::RIGHT));
+
+    engine.process_key(&press_key(Keysym::ESCAPE));
+    assert!(matches!(engine.state, InputState::Composing { .. }));
+    assert_eq!(engine.preedit().unwrap().text(), "にほん");
+}
+
 #[test]
 fn test_escape_after_resize_restores_full_reading() {
     let mut engine = InputMethodEngine::new();

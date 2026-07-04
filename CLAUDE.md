@@ -135,7 +135,7 @@ cargo clippy --workspace  # Lint all crates
   - `types.rs` — EngineConfig, EngineResult, EngineAction, Converters, ConversionStrategy
   - `input.rs` — Key input handling for Composing state
   - `input_buffer.rs` — Input buffer (hiragana text + cursor position)
-  - `conversion.rs` — Conversion mode handling (candidate building, commit, Shift+←/→ single-boundary conversion-range resize via `conversion_head_len`)
+  - `conversion.rs` — Conversion mode handling (candidate building, commit, Shift+←/→ single-boundary conversion-range resize via `conversion_head_len`; plain ←/→ moves `conversion_focus` between head and tail with per-segment frozen choices)
   - `chunk.rs` — Live-conversion chunking: the Japanese/non-Japanese split (`is_japanese`, `group_chunks`), incremental re-chunk diff (`ChunkPlan`), and `chunked_auto_suggest`
   - `cursor.rs` — Cursor movement
   - `display.rs` — Preedit text display
